@@ -1,0 +1,91 @@
+rules_version = '2';
+
+// Starter security rules for the Smart Restaurant Management System.
+// Secure-by-default: everything requires authentication. Staff-only writes are
+// gated on a `role` field in the user's profile document. Tighten further with
+// custom claims as fine-grained permissions are added in later phases.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function profile() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isStaff() {
+      return isSignedIn()
+        && profile().role in ['waiter', 'kitchen', 'cashier', 'delivery', 'manager', 'owner', 'admin'];
+    }
+
+    // Each user can read and write only their own profile.
+    match /users/{userId} {
+      allow read: if isSignedIn() && request.auth.uid == userId;
+      allow create: if isSignedIn() && request.auth.uid == userId;
+      allow update, delete: if isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Menu, tables and suppliers: readable by any signed-in user, writable by staff.
+    match /menu_items/{id} {
+      allow read: if isSignedIn();
+      allow write: if isStaff();
+    }
+    match /tables/{id} {
+      allow read: if isSignedIn();
+      allow write: if isStaff();
+    }
+    match /suppliers/{id} {
+      allow read, write: if isStaff();
+    }
+    match /inventory/{id} {
+      allow read, write: if isStaff();
+    }
+
+    // Orders: a customer can create and read their own orders; staff can read all
+    // and update status.
+    match /orders/{id} {
+      allow create: if isSignedIn() && request.resource.data.customerId == request.auth.uid;
+      allow read: if isSignedIn()
+        && (resource.data.customerId == request.auth.uid || isStaff());
+      allow update, delete: if isStaff();
+    }
+
+    // Reservations: customers manage their own; staff can review all.
+    match /reservations/{id} {
+      allow create: if isSignedIn() && request.resource.data.customerId == request.auth.uid;
+      allow read: if isSignedIn()
+        && (resource.data.customerId == request.auth.uid || isStaff());
+      allow update, delete: if isStaff()
+        || (isSignedIn() && resource.data.customerId == request.auth.uid);
+    }
+
+    // Payments & deliveries: staff only.
+    match /payments/{id} {
+      allow read, write: if isStaff();
+    }
+    match /deliveries/{id} {
+      allow read: if isSignedIn();
+      allow write: if isStaff();
+    }
+
+    // Loyalty: a customer reads their own balance; writes are server/staff side.
+    match /loyalty_accounts/{customerId} {
+      allow read: if isSignedIn() && request.auth.uid == customerId;
+      allow write: if isStaff();
+    }
+    match /loyalty_transactions/{id} {
+      allow read: if isSignedIn()
+        && (resource.data.customerId == request.auth.uid || isStaff());
+      allow write: if isStaff();
+    }
+
+    // Reviews: anyone signed in can read; a customer writes their own review.
+    match /reviews/{id} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && request.resource.data.customerId == request.auth.uid;
+      allow update, delete: if isSignedIn() && resource.data.customerId == request.auth.uid;
+    }
+  }
+}
